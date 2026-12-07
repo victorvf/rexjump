@@ -36,6 +36,13 @@ pub struct Options {
     pub own_block: String,
 }
 
+/// A pane to capture, and the preview's size in cells.
+struct Capture {
+    session: String,
+    block: String,
+    size: (u16, u16),
+}
+
 enum Msg {
     Loaded(Vec<Session>),
     Preview { block: String, lines: Vec<Line<'static>> },
@@ -59,7 +66,9 @@ struct App {
     list_area: Cell<Rect>,
     preview: Vec<Line<'static>>,
     preview_block: String,
-    previews: Sender<(String, String)>,
+    /// The preview's inner size, columns and rows, from the last draw.
+    preview_size: Cell<(u16, u16)>,
+    previews: Sender<Capture>,
     error: Option<String>,
     quit: bool,
 }
@@ -96,6 +105,7 @@ pub fn run(opts: Options) -> std::io::Result<()> {
         list_area: Cell::new(Rect::default()),
         preview: Vec::new(),
         preview_block: String::new(),
+        preview_size: Cell::new((0, 0)),
         previews: preview_tx,
         error: None,
         quit: false,
@@ -107,12 +117,22 @@ pub fn run(opts: Options) -> std::io::Result<()> {
 }
 
 /// Captures panes one at a time; when requests pile up, only the latest counts.
-fn preview_worker(requests: Receiver<(String, String)>, msgs: Sender<Msg>) {
+fn preview_worker(requests: Receiver<Capture>, msgs: Sender<Msg>) {
+    // The pane and preview size last checked, so the size is asked for again
+    // only when one of them changes.
+    let mut checked = (String::new(), (0, 0));
     while let Ok(mut request) = requests.recv() {
         while let Ok(newer) = requests.try_recv() {
             request = newer;
         }
-        let (session, block) = request;
+        let Capture { session, block, size } = request;
+        if size.0 > 0 && size.1 > 0 && (checked.0 != block || checked.1 != size) {
+            checked = (block.clone(), size);
+            if rex::size_unshown(&session, &block, size.0, size.1) {
+                // Time for the program to draw again at the new size.
+                std::thread::sleep(Duration::from_millis(150));
+            }
+        }
         let lines = vt::parse(&rex::capture(&session, &block));
         if msgs.send(Msg::Preview { block, lines }).is_err() {
             break;
@@ -313,9 +333,10 @@ impl App {
 
     fn request_preview(&mut self) {
         let Some((session, pane)) = self.selected() else { return };
-        let request = (session.id.clone(), pane.block_id.clone());
-        if self.preview_block != request.1 {
-            self.preview_block = request.1.clone();
+        let request =
+            Capture { session: session.id.clone(), block: pane.block_id.clone(), size: self.preview_size.get() };
+        if self.preview_block != request.block {
+            self.preview_block = request.block.clone();
             self.preview.clear();
         }
         let _ = self.previews.send(request);
@@ -478,6 +499,7 @@ impl App {
             block = block.title(Line::styled(label, Style::new().fg(self.pal.muted)));
         }
         let inner = block.inner(area);
+        self.preview_size.set((inner.width, inner.height));
         f.render_widget(block, area);
         f.render_widget(Paragraph::new(vt::fit(&self.preview, inner.height as usize)), inner);
     }

@@ -213,6 +213,23 @@ pub fn capture(session: &str, block: &str) -> String {
         .unwrap_or_default()
 }
 
+/// A pane no Rex window shows has no owner to give it a size, so it keeps the
+/// one it started with (80×24 for a tab opened in the background) and a
+/// full-screen program such as OpenCode draws only in that corner. Gives it
+/// the preview's size instead; a window that shows it later sets its own.
+/// Returns whether the size changed.
+pub fn size_unshown(session: &str, block: &str, columns: u16, rows: u16) -> bool {
+    let Some(size) = json(&["block", "call", "-s", session, "-b", block, "size"]) else { return false };
+    if !size["owner"].is_null() || (size["columns"] == columns && size["rows"] == rows) {
+        return false;
+    }
+    let args = format!(r#"{{"columns":{columns},"rows":{rows}}}"#);
+    rex()
+        .args(["block", "call", "-s", session, "-b", block, "resize", &args])
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
 /// Focuses the pane inside its tab and shows that tab in the Rex app. The
 /// second step needs Remote Control on in Rex.app (Settings > General).
 pub fn select(client: Option<&str>, session: &str, window: &str, block: &str) -> Result<(), String> {
