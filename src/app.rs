@@ -479,8 +479,7 @@ impl App {
         }
         let inner = block.inner(area);
         f.render_widget(block, area);
-        let start = self.preview.len().saturating_sub(inner.height as usize);
-        f.render_widget(Paragraph::new(self.preview[start..].to_vec()), inner);
+        f.render_widget(Paragraph::new(vt::fit(&self.preview, inner.height as usize)), inner);
     }
 }
 

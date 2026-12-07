@@ -63,6 +63,66 @@ pub fn parse(input: &str) -> Vec<Line<'static>> {
     out.lines
 }
 
+/// The lines to show in `height` rows. A pane taller than the preview would
+/// lose its top, and a program such as Claude Code keeps its header at the top
+/// and its input at the bottom with a blank gap between them: the tail alone
+/// is mostly that gap. So runs of blank lines give up rows first, only as
+/// many as needed, and the top is cut only after that.
+pub fn fit(lines: &[Line<'static>], height: usize) -> Vec<Line<'static>> {
+    if lines.len() <= height {
+        return lines.to_vec();
+    }
+    let blank: Vec<bool> = lines.iter().map(is_blank).collect();
+    // Every run of blank lines down to one: if that still does not fit,
+    // keep the newest lines (a long scrollback), else shrink the runs by
+    // just the excess, the longest first.
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        if blank[i] {
+            let start = i;
+            while i < lines.len() && blank[i] {
+                i += 1;
+            }
+            if i - start > 1 {
+                runs.push((start, i - start));
+            }
+        } else {
+            i += 1;
+        }
+    }
+    let surplus: usize = runs.iter().map(|&(_, len)| len - 1).sum();
+    let mut keep = vec![true; lines.len()];
+    if lines.len() - surplus > height {
+        for &(start, len) in &runs {
+            keep[start + 1..start + len].iter_mut().for_each(|k| *k = false);
+        }
+        let mut kept: Vec<Line<'static>> =
+            lines.iter().zip(&keep).rev().filter(|(_, k)| **k).map(|(l, _)| l.clone()).take(height).collect();
+        kept.reverse();
+        return kept;
+    }
+    let mut excess = lines.len() - height;
+    let mut order: Vec<usize> = (0..runs.len()).collect();
+    order.sort_by_key(|&r| std::cmp::Reverse(runs[r].1));
+    for r in order {
+        let (start, len) = runs[r];
+        let cut = (len - 1).min(excess);
+        // Drop from the end of the run, so the line above keeps its spacing.
+        keep[start + len - cut..start + len].iter_mut().for_each(|k| *k = false);
+        excess -= cut;
+        if excess == 0 {
+            break;
+        }
+    }
+    lines.iter().zip(&keep).filter(|(_, k)| **k).map(|(l, _)| l.clone()).collect()
+}
+
+/// Nothing to see: only spaces, and none of them on a colored background.
+fn is_blank(line: &Line) -> bool {
+    line.spans.iter().all(|s| s.content.trim().is_empty() && s.style.bg.is_none())
+}
+
 #[derive(Default)]
 struct Out {
     lines: Vec<Line<'static>>,
@@ -166,6 +226,35 @@ mod tests {
         assert_eq!(spans[0].style.fg, Some(Color::Rgb(1, 2, 3)));
         assert_eq!(spans[1].style.fg, None);
         assert_eq!(spans[2].style.fg, Some(Color::Indexed(1)));
+    }
+
+    fn lines(rows: &[&str]) -> Vec<Line<'static>> {
+        rows.iter().map(|r| Line::from(r.to_string())).collect()
+    }
+
+    #[test]
+    fn fit_keeps_everything_that_fits() {
+        let all = lines(&["a", "", "", "b"]);
+        assert_eq!(text(&fit(&all, 4)), ["a", "", "", "b"]);
+    }
+
+    #[test]
+    fn fit_shrinks_the_gap_before_cutting_the_top() {
+        let all = lines(&["header", "", "", "", "", "", "input"]);
+        assert_eq!(text(&fit(&all, 4)), ["header", "", "", "input"]);
+        assert_eq!(text(&fit(&all, 3)), ["header", "", "input"]);
+    }
+
+    #[test]
+    fn fit_shrinks_the_longest_gap_first() {
+        let all = lines(&["a", "", "", "b", "", "", "", "", "c"]);
+        assert_eq!(text(&fit(&all, 7)), ["a", "", "", "b", "", "", "c"]);
+    }
+
+    #[test]
+    fn fit_keeps_the_newest_lines_when_gaps_are_not_enough() {
+        let all = lines(&["old", "a", "", "", "b", "c"]);
+        assert_eq!(text(&fit(&all, 3)), ["", "b", "c"]);
     }
 
     #[test]
