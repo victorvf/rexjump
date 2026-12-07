@@ -1,0 +1,14 @@
+[package]
+name = "rexjump"
+version = "0.1.0"
+edition = "2024"
+description = "Jump between Rex sessions and panes, with a live preview"
+repository = "https://github.com/victorvf/rexjump"
+readme = "README.md"
+license = "MIT"
+
+[dependencies]
+libc = "0.2.191"
+ratatui = "0.30.2"
+serde_json = "1.0.154"
+unicode-width = "0.2.3"
